@@ -1,0 +1,80 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OctoPrint Control",
+        "description": "Choisissez l'OctoPrint déjà configuré dans Home Assistant : son adresse et sa clé API sont reprises automatiquement.",
+        "data": {
+          "source": "OctoPrint"
+        }
+      },
+      "manual": {
+        "title": "OctoPrint (saisie manuelle)",
+        "description": "Clé API : OctoPrint > Paramètres > Application Keys (ou API).",
+        "data": {
+          "host": "Adresse IP ou nom",
+          "port": "Port",
+          "path": "Chemin",
+          "api_key": "Clé API",
+          "ssl": "HTTPS",
+          "verify_ssl": "Vérifier le certificat"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossible de joindre OctoPrint",
+      "invalid_auth": "Clé API refusée par OctoPrint"
+    },
+    "abort": {
+      "single_instance_allowed": "Déjà configuré."
+    }
+  },
+  "services": {
+    "print_file": {
+      "name": "Imprimer un fichier",
+      "description": "Sélectionne un fichier présent sur OctoPrint et lance l'impression.",
+      "fields": {
+        "path": {
+          "name": "Fichier",
+          "description": "Chemin du fichier sur OctoPrint (ex. dossier/piece.gcode)."
+        },
+        "start": {
+          "name": "Lancer",
+          "description": "Désactivé : sélectionne seulement le fichier."
+        }
+      }
+    },
+    "upload_file": {
+      "name": "Envoyer un fichier",
+      "description": "Envoie un G-code présent sur Home Assistant (ex. /media) vers OctoPrint.",
+      "fields": {
+        "source": {
+          "name": "Fichier source",
+          "description": "Chemin complet sur Home Assistant."
+        },
+        "folder": {
+          "name": "Dossier OctoPrint",
+          "description": "Vide = racine."
+        },
+        "select": {
+          "name": "Sélectionner",
+          "description": "Sélectionner le fichier après l'envoi."
+        },
+        "start": {
+          "name": "Lancer l'impression",
+          "description": "Lancer l'impression après l'envoi."
+        }
+      }
+    },
+    "send_gcode": {
+      "name": "Envoyer du G-code",
+      "description": "Envoie une ou plusieurs commandes G-code à l'imprimante.",
+      "fields": {
+        "commands": {
+          "name": "Commandes",
+          "description": "Une commande par ligne."
+        }
+      }
+    }
+  }
+}

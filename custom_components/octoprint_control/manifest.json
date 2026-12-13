@@ -1,0 +1,15 @@
+{
+  "domain": "octoprint_control",
+  "name": "OctoPrint Control",
+  "after_dependencies": ["octoprint"],
+  "codeowners": ["@TillBart"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "documentation": "https://github.com/TillBart/ha-octoprint-control",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/TillBart/ha-octoprint-control/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

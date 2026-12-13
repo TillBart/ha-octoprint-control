@@ -1,0 +1,80 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OctoPrint Control",
+        "description": "Pick the OctoPrint already set up in Home Assistant: its address and API key are reused.",
+        "data": {
+          "source": "OctoPrint"
+        }
+      },
+      "manual": {
+        "title": "OctoPrint (manual)",
+        "description": "API key: OctoPrint > Settings > Application Keys (or API).",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "path": "Path",
+          "api_key": "API key",
+          "ssl": "HTTPS",
+          "verify_ssl": "Verify certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach OctoPrint",
+      "invalid_auth": "API key rejected by OctoPrint"
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "services": {
+    "print_file": {
+      "name": "Print file",
+      "description": "Select a file stored on OctoPrint and start printing.",
+      "fields": {
+        "path": {
+          "name": "File",
+          "description": "Path on OctoPrint (e.g. folder/part.gcode)."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Off: only select the file."
+        }
+      }
+    },
+    "upload_file": {
+      "name": "Upload file",
+      "description": "Upload a G-code stored on Home Assistant (e.g. /media) to OctoPrint.",
+      "fields": {
+        "source": {
+          "name": "Source file",
+          "description": "Full path on Home Assistant."
+        },
+        "folder": {
+          "name": "OctoPrint folder",
+          "description": "Empty = root."
+        },
+        "select": {
+          "name": "Select",
+          "description": "Select the file after upload."
+        },
+        "start": {
+          "name": "Start printing",
+          "description": "Start printing after upload."
+        }
+      }
+    },
+    "send_gcode": {
+      "name": "Send G-code",
+      "description": "Send one or more G-code commands to the printer.",
+      "fields": {
+        "commands": {
+          "name": "Commands",
+          "description": "One command per line."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+print_file:
+  fields:
+    path:
+      required: true
+      example: "piece.gcode"
+      selector:
+        text:
+    start:
+      default: true
+      selector:
+        boolean:
+
+upload_file:
+  fields:
+    source:
+      required: true
+      example: "/media/impression3d/piece.gcode"
+      selector:
+        text:
+    folder:
+      default: ""
+      selector:
+        text:
+    select:
+      default: false
+      selector:
+        boolean:
+    start:
+      default: false
+      selector:
+        boolean:
+
+send_gcode:
+  fields:
+    commands:
+      required: true
+      example: "M117 Bonjour"
+      selector:
+        text:
+          multiple: true
