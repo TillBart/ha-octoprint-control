@@ -7,8 +7,15 @@
  *   poll_interval: 2              (secondes)
  *   default_tab: print | files | control
  *   presets: [{name: "PLA", tool: 200, bed: 60}, ...]
+ *   camera: camera.octoprint_camera   (auto si présente ; false pour masquer)
+ *   camera_mode: stream | snapshot    (snapshot = image rafraîchie, plus léger via Nabu Casa)
+ *   print_cards: [ ...cartes HA... ]   (ajoutées sous la vue des couches)
+ *   extra_tabs:                         (onglets supplémentaires remplis de cartes HA)
+ *     - name: Atelier
+ *       icon: mdi:thermometer
+ *       cards: [ ...cartes HA, grid_options.columns respecté (12 = pleine largeur)... ]
  */
-const OCC_VERSION = "1.0.0";
+const OCC_VERSION = "1.1.0";
 const OCC_API = "/api/octoprint_control";
 
 const esc = (s) =>
@@ -46,12 +53,14 @@ const STYLE = `
 :host { display:block; --occ-bg: rgba(36,38,46,0.55); --occ-bd: rgba(255,255,255,0.08); --occ-accent:#4fd1ff; --occ-ok:#21c17c; --occ-warn:#ffb84d; --occ-err:#ff5a5a; --occ-mute:rgba(255,255,255,0.55); }
 ha-card { border-radius:18px; background:var(--occ-bg); border:1px solid var(--occ-bd); padding:14px 16px 16px; color:var(--primary-text-color); overflow:hidden; }
 * { box-sizing:border-box; }
+[hidden] { display:none !important; }
 .head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
 .title { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:700; min-width:0; }
 .title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .badge { padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; white-space:nowrap; border:1px solid currentColor; }
-.tabs { display:flex; gap:6px; margin-bottom:12px; background:rgba(255,255,255,0.04); padding:4px; border-radius:14px; }
-.tab { flex:1; border:0; background:none; color:var(--occ-mute); padding:8px 4px; border-radius:10px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; }
+.tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; background:rgba(255,255,255,0.04); padding:4px; border-radius:14px; }
+.tab { flex:1 1 0; min-width:84px; border:0; background:none; color:var(--occ-mute); padding:8px 4px; border-radius:10px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; }
+@media (max-width:520px) { .tab { min-width:0; font-size:12px; padding:8px 2px; } .tab ha-icon { display:none; } }
 .tab.on { background:rgba(79,209,255,0.16); color:#fff; }
 .tab ha-icon { --mdc-icon-size:18px; }
 .pane { display:none; } .pane.on { display:block; }
@@ -80,6 +89,13 @@ button.btn.sm { padding:5px 8px; min-height:30px; font-size:12px; border-radius:
 button.btn.sel { background:rgba(79,209,255,0.28); border-color:var(--occ-accent); }
 .actions { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-bottom:12px; }
 .actions button.btn { padding:8px 4px; font-size:12px; gap:4px; }
+.cam { position:relative; background:#000; border:1px solid var(--occ-bd); border-radius:14px; overflow:hidden; margin-bottom:12px; cursor:pointer; }
+.cam img { width:100%; display:block; min-height:120px; object-fit:contain; }
+.cam .camoff { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--occ-mute); font-size:13px; }
+.cam .camtag { position:absolute; left:8px; top:8px; background:rgba(0,0,0,0.55); border-radius:8px; padding:2px 8px; font-size:11px; font-weight:700; }
+.camhead { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.xgrid { display:grid; grid-template-columns:repeat(12, minmax(0,1fr)); gap:8px; margin-top:12px; }
+.xgrid > div { min-width:0; }
 .viewer { background:rgba(0,0,0,0.25); border:1px solid var(--occ-bd); border-radius:14px; padding:10px; }
 .canvaswrap { position:relative; width:100%; }
 canvas { width:100%; display:block; border-radius:10px; touch-action:pan-y; }
@@ -162,6 +178,8 @@ class OctoPrintControlCard extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     if (first) this._start();
+    this._updateCam();
+    (this._extraEls || []).forEach((el) => (el.hass = hass));
   }
 
   getCardSize() {
@@ -178,6 +196,72 @@ class OctoPrintControlCard extends HTMLElement {
 
   disconnectedCallback() {
     this._stop();
+    this._stopCam();
+  }
+
+  // ------------------------------------------------------------------ caméra
+  _camEntity() {
+    const c = this._config.camera;
+    if (c === false || c === "none") return null;
+    if (c) return c;
+    return this._hass && this._hass.states["camera.octoprint_camera"] ? "camera.octoprint_camera" : null;
+  }
+
+  _stopCam() {
+    const img = this.shadowRoot && this.$("cam-img");
+    if (img && img.getAttribute("src")) {
+      img.removeAttribute("src"); // coupe le flux (économise la bande passante)
+      img.dataset.src = "";
+    }
+    clearInterval(this._camTimer);
+    this._camTimer = null;
+  }
+
+  _updateCam() {
+    if (!this.shadowRoot || !this._hass) return;
+    const ent = this._camEntity();
+    const block = this.$("cam-block");
+    block.hidden = !ent;
+    if (!ent) return this._stopCam();
+    const hidden = !!this._camHidden;
+    this.$("cam").hidden = hidden;
+    this.$("cam-toggle").innerHTML = hidden ? '<ha-icon icon="mdi:eye"></ha-icon>Afficher' : '<ha-icon icon="mdi:eye-off"></ha-icon>Masquer';
+    const st = this._hass.states[ent];
+    const off = this.$("cam-off");
+    const img = this.$("cam-img");
+    const visible = this.isConnected && this._tab === "print" && !hidden && !document.hidden;
+    if (!st || st.state === "unavailable" || !st.attributes.entity_picture) {
+      off.hidden = false;
+      off.textContent = "Caméra indisponible";
+      this.$("cam-tag").hidden = true;
+      return this._stopCam();
+    }
+    if (!visible) return this._stopCam();
+    const snapshot = this._config.camera_mode === "snapshot";
+    const pic = st.attributes.entity_picture;
+    this.$("cam-tag").hidden = false;
+    this.$("cam-tag").textContent = snapshot ? "IMAGE" : "EN DIRECT";
+    if (snapshot) {
+      const refresh = () => {
+        const s = this._hass.states[ent];
+        if (s && s.attributes.entity_picture) img.src = `${s.attributes.entity_picture}&t=${Date.now()}`;
+      };
+      if (!this._camTimer) {
+        refresh();
+        this._camTimer = setInterval(refresh, 2000);
+      }
+    } else {
+      const url = pic.replace("/api/camera_proxy/", "/api/camera_proxy_stream/");
+      if (img.dataset.src !== url) {
+        img.dataset.src = url;
+        img.src = url;
+        // un flux MJPEG ne signale pas toujours « load » : on retire le message après 4 s sans erreur
+        clearTimeout(this._camOk);
+        this._camOk = setTimeout(() => {
+          if (img.dataset.src === url && img.naturalWidth) this.$("cam-off").hidden = true;
+        }, 4000);
+      }
+    }
   }
 
   // ------------------------------------------------------------------ cycle de vie
@@ -193,6 +277,7 @@ class OctoPrintControlCard extends HTMLElement {
     }
     this._onVis = () => {
       if (!document.hidden) this._poll();
+      this._updateCam();
     };
     document.addEventListener("visibilitychange", this._onVis);
   }
@@ -327,6 +412,11 @@ class OctoPrintControlCard extends HTMLElement {
       <button class="btn ok" id="b-resume"><ha-icon icon="mdi:play-pause"></ha-icon>Reprendre</button>
       <button class="btn dang" id="b-cancel"><ha-icon icon="mdi:stop"></ha-icon>Annuler</button>
     </div>
+    <div id="cam-block" hidden>
+      <div class="camhead"><span class="vlabel">Caméra</span><span class="spacer"></span>
+        <button class="btn sm" id="cam-toggle"><ha-icon icon="mdi:eye-off"></ha-icon>Masquer</button></div>
+      <div class="cam" id="cam"><img id="cam-img" alt=""><div class="camoff" id="cam-off">Connexion à la caméra…</div><span class="camtag" id="cam-tag">EN DIRECT</span></div>
+    </div>
     <div class="viewer">
       <div class="row" style="margin-bottom:6px">
         <span class="vlabel" id="v-label">Vue des couches</span>
@@ -343,8 +433,9 @@ class OctoPrintControlCard extends HTMLElement {
       </div>
       <div class="legend" id="v-legend"></div>
     </div>
+    <div class="xgrid" id="x-print"></div>
   </div>
-
+  <div id="xpanes">
   <!-- ===================== FICHIERS ===================== -->
   <div class="pane" id="pane-files">
     <div class="drop" id="drop">
@@ -445,9 +536,11 @@ class OctoPrintControlCard extends HTMLElement {
       <div class="term" id="c-term"><span class="muted">Commandes envoyées (les réponses de l'imprimante restent visibles dans le terminal d'OctoPrint).</span></div>
     </div>
   </div>
+  </div>
   <div id="toast" class="toast" hidden></div>
 </div></ha-card>`;
     this._bind();
+    this._buildExtras();
     this._setTab(this._tab);
     this._setStep(this._jogStep);
   }
@@ -466,6 +559,25 @@ class OctoPrintControlCard extends HTMLElement {
     this.$("b-cancel").addEventListener("click", async () => {
       if (await this._confirm("Annuler l'impression en cours ? La pièce sera perdue.", "Annuler l'impression", "dang"))
         this._cmd({ command: "cancel" }, "Annulation demandée");
+    });
+
+    // Caméra
+    const img = this.$("cam-img");
+    img.addEventListener("load", () => (this.$("cam-off").hidden = true));
+    img.addEventListener("error", () => {
+      if (!img.getAttribute("src")) return;
+      this.$("cam-off").hidden = false;
+      this.$("cam-off").textContent = "Flux caméra interrompu, nouvel essai…";
+      img.dataset.src = "";
+      setTimeout(() => this._updateCam(), 3000);
+    });
+    this.$("cam").addEventListener("click", () => {
+      const ent = this._camEntity();
+      if (ent) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: ent }, bubbles: true, composed: true }));
+    });
+    this.$("cam-toggle").addEventListener("click", () => {
+      this._camHidden = !this._camHidden;
+      this._updateCam();
     });
 
     // Vue des couches
@@ -606,9 +718,59 @@ class OctoPrintControlCard extends HTMLElement {
   _setTab(tab) {
     this._tab = tab;
     this.shadowRoot.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
-    ["print", "files", "control"].forEach((t) => this.$(`pane-${t}`).classList.toggle("on", t === tab));
+    this.shadowRoot.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === `pane-${tab}`));
     if (tab === "files" && !this._files) this._loadFiles();
     if (tab === "print") requestAnimationFrame(() => this._draw());
+    this._updateCam();
+  }
+
+  async _buildExtras() {
+    const tabs = (this._config.extra_tabs || []).filter((t) => t && Array.isArray(t.cards));
+    const printCards = Array.isArray(this._config.print_cards) ? this._config.print_cards : [];
+    if (!tabs.length && !printCards.length) return;
+    const bar = this.shadowRoot.querySelector(".tabs");
+    tabs.forEach((t, i) => {
+      const b = document.createElement("button");
+      b.className = "tab";
+      b.dataset.tab = `x${i}`;
+      b.innerHTML = `<ha-icon icon="${esc(t.icon || "mdi:view-grid")}"></ha-icon>${esc(t.name || "Plus")}`;
+      b.addEventListener("click", () => this._setTab(b.dataset.tab));
+      bar.appendChild(b);
+      const pane = document.createElement("div");
+      pane.className = "pane";
+      pane.id = `pane-x${i}`;
+      pane.innerHTML = `<div class="xgrid" id="x-tab${i}" style="margin-top:0"></div>`;
+      this.$("xpanes").appendChild(pane);
+    });
+    this._setTab(this._tab);
+    let helpers;
+    try {
+      helpers = await window.loadCardHelpers();
+    } catch (_e) {
+      return;
+    }
+    this._extraEls = [];
+    const fill = (container, cards) => {
+      for (const cfg of cards) {
+        const cols = cfg && cfg.grid_options && cfg.grid_options.columns;
+        const span = cols === "full" || !cols ? 12 : Math.max(1, Math.min(12, Number(cols) || 12));
+        const wrap = document.createElement("div");
+        wrap.style.gridColumn = `span ${span}`;
+        let el;
+        try {
+          el = helpers.createCardElement(cfg);
+        } catch (e) {
+          el = document.createElement("div");
+          el.textContent = `Carte invalide : ${e.message}`;
+        }
+        if (this._hass) el.hass = this._hass;
+        this._extraEls.push(el);
+        wrap.appendChild(el);
+        container.appendChild(wrap);
+      }
+    };
+    fill(this.$("x-print"), printCards);
+    tabs.forEach((t, i) => fill(this.$(`x-tab${i}`), t.cards));
   }
 
   _setStep(step) {
