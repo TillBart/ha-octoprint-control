@@ -15,7 +15,7 @@
  *       icon: mdi:thermometer
  *       cards: [ ...cartes HA, grid_options.columns respecté (12 = pleine largeur)... ]
  */
-const OCC_VERSION = "1.1.0";
+const OCC_VERSION = "1.2.0";
 const OCC_API = "/api/octoprint_control";
 
 const esc = (s) =>
@@ -77,7 +77,7 @@ ha-card { border-radius:18px; background:var(--occ-bg); border:1px solid var(--o
 .stat { background:rgba(255,255,255,0.04); border-radius:12px; padding:8px 10px; }
 .stat b { display:block; font-size:15px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .stat small { color:var(--occ-mute); font-size:11px; text-transform:uppercase; letter-spacing:.4px; }
-button.btn { border:1px solid var(--occ-bd); background:rgba(255,255,255,0.06); color:var(--primary-text-color); border-radius:12px; padding:9px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; }
+button.btn, a.btn { border:1px solid var(--occ-bd); background:rgba(255,255,255,0.06); color:var(--primary-text-color); border-radius:12px; padding:9px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; }
 button.btn ha-icon { --mdc-icon-size:18px; }
 button.btn:hover:not(:disabled) { background:rgba(255,255,255,0.12); }
 button.btn:disabled { opacity:.35; cursor:not-allowed; }
@@ -443,7 +443,13 @@ class OctoPrintControlCard extends HTMLElement {
         <ha-icon icon="mdi:upload"></ha-icon>
         <span>Glissez un G-code ici ou</span>
         <button class="btn pri" id="u-pick"><ha-icon icon="mdi:folder-open"></ha-icon>Choisir un fichier</button>
-        <input type="file" id="u-input" accept=".gcode,.gco,.g,.gc,.bgcode" hidden>
+      </div>
+      <div class="row" style="justify-content:center;margin-top:8px">
+        <a class="btn" id="u-ext" target="_blank" rel="noopener" href="#" style="text-decoration:none"><ha-icon icon="mdi:open-in-new"></ha-icon>Envoyer via le navigateur du téléphone</a>
+      </div>
+      <div class="small muted" id="u-ext-hint" style="margin-top:4px">Si l'appli Home Assistant revient à l'accueil quand vous choisissez un fichier, utilisez ce bouton : l'envoi se fait dans Chrome / Safari.</div>
+      <div hidden>
+        <input type="file" id="u-input" hidden>
       </div>
       <div>
         <label class="chk"><input type="checkbox" id="u-select">Sélectionner après l'envoi</label>
@@ -629,6 +635,14 @@ class OctoPrintControlCard extends HTMLElement {
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (f) this._upload(f);
     });
+    this.$("u-ext").addEventListener("click", (e) => {
+      if (!this.$("u-ext").getAttribute("href") || this.$("u-ext").getAttribute("href") === "#") {
+        e.preventDefault();
+        this._refreshUploadLink(true);
+        return;
+      }
+      setTimeout(() => this._refreshUploadLink(true), 1500);
+    });
     this.$("u-print").addEventListener("change", (e) => {
       if (e.target.checked) this.$("u-select").checked = true;
     });
@@ -720,6 +734,7 @@ class OctoPrintControlCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     this.shadowRoot.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === `pane-${tab}`));
     if (tab === "files" && !this._files) this._loadFiles();
+    if (tab === "files") this._refreshUploadLink();
     if (tab === "print") requestAnimationFrame(() => this._draw());
     this._updateCam();
   }
@@ -771,6 +786,23 @@ class OctoPrintControlCard extends HTMLElement {
     };
     fill(this.$("x-print"), printCards);
     tabs.forEach((t, i) => fill(this.$(`x-tab${i}`), t.cards));
+  }
+
+  async _refreshUploadLink(force = false) {
+    const a = this.$("u-ext");
+    if (!a || !this._hass) return;
+    if (!force && this._linkAt && Date.now() - this._linkAt < 10 * 60 * 1000) return;
+    try {
+      const d = await this._api("POST", "/upload_link", {});
+      a.href = d.url;
+      this._linkAt = Date.now();
+      a.removeAttribute("aria-disabled");
+      a.style.opacity = "";
+    } catch (e) {
+      a.removeAttribute("href");
+      a.style.opacity = "0.35";
+      a.title = e.message;
+    }
   }
 
   _setStep(step) {

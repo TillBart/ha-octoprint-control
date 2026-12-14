@@ -343,3 +343,45 @@ async def test_services(hass, octo, tmp_path):
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(DOMAIN, "upload_file", {"source": "/etc/passwd"}, blocking=True)
+
+
+async def test_upload_via_browser_link(hass, hass_client, hass_client_no_auth, hass_read_only_user, octo):
+    await _setup(hass, octo)
+    client = await hass_client()
+    anon = await hass_client_no_auth()
+
+    # sans jeton : refusé
+    resp = await anon.get("/octoprint_control/envoi")
+    assert resp.status == 403
+    resp = await anon.post("/octoprint_control/envoi/fichier?t=faux", data=b"x")
+    assert resp.status == 403
+
+    # un non-administrateur ne peut pas créer de lien
+    token = hass.auth.async_create_access_token(
+        await hass.auth.async_create_refresh_token(hass_read_only_user, "https://example.com/app")
+    )
+    ro = await hass_client(token)
+    assert (await ro.post("/api/octoprint_control/upload_link", json={})).status == 403
+
+    # l'administrateur obtient un lien, la page s'ouvre sans être connecté
+    resp = await client.post("/api/octoprint_control/upload_link", json={})
+    link = (await resp.json())["url"]
+    assert link.startswith("/octoprint_control/envoi?t=")
+    resp = await anon.get(link)
+    assert resp.status == 200
+    page = await resp.text()
+    assert "Envoyer un G-code" in page and "__TOKEN__" not in page
+
+    tok = link.split("t=")[1]
+    form = aiohttp.FormData()
+    form.add_field("select", "true")
+    form.add_field("print", "true")
+    form.add_field("file", io.BytesIO(b"G1 X1\n"), filename="depuis le téléphone.gcode")
+    resp = await anon.post(f"/octoprint_control/envoi/fichier?t={tok}", data=form)
+    assert resp.status == 200, await resp.text()
+    assert octo.uploads[-1]["filename"] == "depuis le téléphone.gcode" and octo.uploads[-1]["print"] == "true"
+
+    # jeton expiré
+    hass.data["octoprint_control"]["upload_tokens"][tok] = 0
+    resp = await anon.get(link)
+    assert resp.status == 403

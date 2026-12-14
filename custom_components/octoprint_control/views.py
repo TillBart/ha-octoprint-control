@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from collections import OrderedDict
+import secrets
 from urllib.parse import unquote
 from typing import Any
 
@@ -32,6 +33,8 @@ from .api import (
 )
 from .const import (
     API_BASE,
+    UPLOAD_PAGE_URL,
+    UPLOAD_PUBLIC_URL,
     CACHE_DIRNAME,
     CACHE_MAX_FILES,
     DOMAIN,
@@ -383,12 +386,22 @@ class UploadView(_Base):
     name = "api:octoprint_control:upload"
 
     async def post(self, request: web.Request) -> web.Response:
-        tmp: str | None = None
         try:
             _require_admin(request)
-            client = get_client(self.hass)
-            cache_dir = self.hass.config.path(CACHE_DIRNAME)
-            await self.hass.async_add_executor_job(lambda: os.makedirs(cache_dir, exist_ok=True))
+        except OctoPrintError as err:
+            return self.error(err)
+        return await receive_upload(self, request)
+
+
+async def receive_upload(view: _Base, request: web.Request) -> web.Response:
+    """Reçoit le fichier en flux et le transmet à OctoPrint (partagé par les deux routes d'envoi)."""
+    hass = view.hass
+    tmp: str | None = None
+    if True:  # bloc conservé pour garder l'indentation d'origine
+        try:
+            client = get_client(hass)
+            cache_dir = hass.config.path(CACHE_DIRNAME)
+            await hass.async_add_executor_job(lambda: os.makedirs(cache_dir, exist_ok=True))
 
             folder = ""
             select = False
@@ -403,15 +416,15 @@ class UploadView(_Base):
                 if part.name == "file":
                     filename = safe_filename(unquote(part.filename or ""), GCODE_EXTENSIONS)
                     tmp = os.path.join(cache_dir, f"upload_{uuid.uuid4().hex}")
-                    fh = await self.hass.async_add_executor_job(open, tmp, "wb")
+                    fh = await hass.async_add_executor_job(open, tmp, "wb")
                     try:
                         while True:
                             chunk = await part.read_chunk(256 * 1024)
                             if not chunk:
                                 break
-                            await self.hass.async_add_executor_job(fh.write, chunk)
+                            await hass.async_add_executor_job(fh.write, chunk)
                     finally:
-                        await self.hass.async_add_executor_job(fh.close)
+                        await hass.async_add_executor_job(fh.close)
                 elif part.name == "path":
                     folder = safe_folder(await part.text())
                 elif part.name == "select":
@@ -424,12 +437,129 @@ class UploadView(_Base):
 
             result = await client.upload_local_file(tmp, filename, folder, select, start)
             done = (result or {}).get("done", True) if isinstance(result, dict) else True
-            return self.json({"ok": True, "name": filename, "done": done})
+            return view.json({"ok": True, "name": filename, "done": done})
         except Exception as err:  # noqa: BLE001
-            return self.error(err)
+            return view.error(err)
         finally:
             if tmp:
-                await self.hass.async_add_executor_job(_silent_remove, tmp)
+                await hass.async_add_executor_job(_silent_remove, tmp)
+
+
+# ------------------------------------------------------------------ envoi via le navigateur du téléphone
+# L'appli mobile Home Assistant peut recharger la page au retour du sélecteur de fichiers
+# (le fichier choisi est alors perdu). On propose donc une petite page d'envoi autonome,
+# ouverte dans le navigateur du téléphone, protégée par un jeton à usage limité dans le temps
+# et créé uniquement par un administrateur connecté.
+
+_TOKEN_TTL = 30 * 60  # s
+
+
+def _tokens(hass: HomeAssistant) -> dict[str, float]:
+    store = hass.data.setdefault(DOMAIN, {}).setdefault("upload_tokens", {})
+    now = time.monotonic()
+    for key in [k for k, exp in store.items() if exp < now]:
+        store.pop(key, None)
+    return store
+
+
+def _check_token(hass: HomeAssistant, token: str | None) -> None:
+    if not token or token not in _tokens(hass):
+        raise OctoPrintError(403, "Lien d'envoi expiré ou invalide : rouvrez-le depuis Home Assistant")
+
+
+class UploadLinkView(_Base):
+    url = f"{API_BASE}/upload_link"
+    name = "api:octoprint_control:upload_link"
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            _require_admin(request)
+            token = secrets.token_urlsafe(32)
+            store = _tokens(self.hass)
+            if len(store) > 20:
+                store.pop(next(iter(store)))
+            store[token] = time.monotonic() + _TOKEN_TTL
+            return self.json({"url": f"{UPLOAD_PAGE_URL}?t={token}", "expires_in": _TOKEN_TTL})
+        except Exception as err:  # noqa: BLE001
+            return self.error(err)
+
+
+class UploadPageView(_Base):
+    url = UPLOAD_PAGE_URL
+    name = "octoprint_control:upload_page"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        token = request.query.get("t")
+        try:
+            _check_token(self.hass, token)
+        except OctoPrintError as err:
+            return web.Response(text=_PAGE_EXPIRED.format(msg=str(err)), content_type="text/html", status=403)
+        page = _UPLOAD_PAGE.replace("__TOKEN__", token).replace("__POST__", UPLOAD_PUBLIC_URL)
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+class UploadPublicView(_Base):
+    url = UPLOAD_PUBLIC_URL
+    name = "octoprint_control:upload_public"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            _check_token(self.hass, request.query.get("t"))
+        except OctoPrintError as err:
+            return self.error(err)
+        return await receive_upload(self, request)
+
+
+_PAGE_EXPIRED = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Envoi impossible</title><style>body{{background:#111318;color:#e8e8ea;font-family:system-ui,sans-serif;padding:24px}}</style></head>
+<body><h2>Envoi impossible</h2><p>{msg}</p></body></html>"""
+
+_UPLOAD_PAGE = r"""<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Envoyer un G-code à l'imprimante 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111318;color:#e8e8ea;font-family:system-ui,-apple-system,Roboto,sans-serif;padding:18px}
+.card{max-width:520px;margin:0 auto;background:rgba(36,38,46,.85);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:18px}
+h1{font-size:19px;margin:0 0 4px}p{color:rgba(255,255,255,.6);font-size:14px;margin:0 0 16px}
+.pick{display:block;width:100%;padding:18px;border:2px dashed rgba(79,209,255,.6);border-radius:14px;text-align:center;font-size:16px;font-weight:600;color:#fff;background:rgba(79,209,255,.08)}
+input[type=file]{display:none}.name{margin:12px 0;font-size:14px;word-break:break-all;color:#4fd1ff;min-height:18px}
+label.c{display:flex;align-items:center;gap:10px;font-size:15px;margin:12px 0}label.c input{width:22px;height:22px}
+button{width:100%;padding:15px;border-radius:14px;border:1px solid rgba(33,193,124,.7);background:rgba(33,193,124,.25);color:#fff;font-size:16px;font-weight:700;margin-top:8px}
+button:disabled{opacity:.35}.bar{height:22px;border-radius:11px;background:rgba(255,255,255,.08);overflow:hidden;position:relative;margin-top:14px}
+.bar div{height:100%;width:0;background:#4fd1ff;transition:width .3s}.bar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.msg{margin-top:14px;font-size:15px;padding:10px 12px;border-radius:12px}.ok{background:rgba(33,193,124,.18);color:#7fe0b0}.err{background:rgba(255,90,90,.15);color:#ff9a9a}
+</style></head><body><div class="card">
+<h1>Envoyer un G-code</h1><p>Le fichier est transmis à OctoPrint via Home Assistant. Lien valable 30 minutes.</p>
+<label class="pick" for="f">Choisir un fichier .gcode</label><input type="file" id="f">
+<div class="name" id="n"></div>
+<label class="c"><input type="checkbox" id="sel">Sélectionner après l'envoi</label>
+<label class="c"><input type="checkbox" id="pr">Lancer l'impression après l'envoi</label>
+<button id="go" disabled>Envoyer</button>
+<div class="bar" id="bar" hidden><div id="fill"></div><span id="txt">0 %</span></div>
+<div class="msg" id="msg" hidden></div></div>
+<script>
+const f=document.getElementById('f'),go=document.getElementById('go'),n=document.getElementById('n'),pr=document.getElementById('pr'),sel=document.getElementById('sel');
+const bar=document.getElementById('bar'),fill=document.getElementById('fill'),txt=document.getElementById('txt'),msg=document.getElementById('msg');
+const ok=/\.(gcode|gco|g|gc|bgcode)$/i;
+f.onchange=()=>{const x=f.files[0];msg.hidden=true;if(!x){go.disabled=true;n.textContent='';return}
+ if(!ok.test(x.name)){n.textContent='';show('Ce fichier n\'est pas un G-code (.gcode)',false);go.disabled=true;return}
+ n.textContent=x.name+' ('+(x.size/1048576).toFixed(1)+' Mo)';go.disabled=false;};
+pr.onchange=()=>{if(pr.checked)sel.checked=true};
+function show(t,good){msg.hidden=false;msg.className='msg '+(good?'ok':'err');msg.textContent=t}
+go.onclick=()=>{const x=f.files[0];if(!x)return;
+ if(pr.checked&&!confirm('Envoyer « '+x.name+' » et lancer l\'impression dès la fin de l\'envoi ?'))return;
+ const fd=new FormData();fd.append('select',(sel.checked||pr.checked)?'true':'false');fd.append('print',pr.checked?'true':'false');fd.append('file',x,x.name);
+ go.disabled=true;bar.hidden=false;msg.hidden=true;
+ const r=new XMLHttpRequest();r.open('POST','__POST__?t=__TOKEN__');
+ r.upload.onprogress=e=>{if(!e.lengthComputable)return;const p=e.loaded/e.total*100;fill.style.width=p+'%';txt.textContent=p>=99.9?'Transfert vers OctoPrint…':p.toFixed(0)+' %'};
+ r.onload=()=>{let d={};try{d=JSON.parse(r.responseText)}catch(e){}
+  if(r.status<300){fill.style.width='100%';txt.textContent='Terminé';show('« '+x.name+' » envoyé'+(pr.checked?', impression lancée.':'.'),true);f.value='';n.textContent=''}
+  else{show(d.error||('Erreur HTTP '+r.status),false);go.disabled=false}};
+ r.onerror=()=>{show('Erreur réseau pendant l\'envoi',false);go.disabled=false};
+ r.send(fd);};
+</script></body></html>"""
 
 
 class LayersView(_Base):
@@ -489,5 +619,8 @@ class ThumbnailView(_Base):
 
 
 def register_views(hass: HomeAssistant) -> None:
-    for view in (StatusView, FilesView, CommandView, UploadView, LayersView, ThumbnailView):
+    for view in (
+        StatusView, FilesView, CommandView, UploadView, LayersView, ThumbnailView,
+        UploadLinkView, UploadPageView, UploadPublicView,
+    ):
         hass.http.register_view(view(hass))

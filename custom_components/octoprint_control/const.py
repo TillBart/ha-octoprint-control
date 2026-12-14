@@ -1,7 +1,7 @@
 """Constantes de l'intégration OctoPrint Control."""
 
 DOMAIN = "octoprint_control"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # Carte Lovelace servie par l'intégration (pas besoin de l'ajouter aux ressources)
 CARD_FILENAME = "octoprint-control-card.js"
@@ -9,6 +9,10 @@ CARD_URL = f"/{DOMAIN}/{CARD_FILENAME}"
 
 # Préfixe des routes HTTP (authentifiées par Home Assistant, marchent en local et via Nabu Casa)
 API_BASE = "/api/octoprint_control"
+
+# Page d'envoi autonome (navigateur du téléphone), protégée par jeton
+UPLOAD_PAGE_URL = f"/{DOMAIN}/envoi"
+UPLOAD_PUBLIC_URL = f"/{DOMAIN}/envoi/fichier"
 
 # Entrée de l'intégration OctoPrint officielle dont on reprend l'adresse et la clé
 CONF_SOURCE_ENTRY = "octoprint_entry_id"
