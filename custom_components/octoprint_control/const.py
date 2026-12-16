@@ -1,7 +1,7 @@
 """Constantes de l'intégration OctoPrint Control."""
 
 DOMAIN = "octoprint_control"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Carte Lovelace servie par l'intégration (pas besoin de l'ajouter aux ressources)
 CARD_FILENAME = "octoprint-control-card.js"

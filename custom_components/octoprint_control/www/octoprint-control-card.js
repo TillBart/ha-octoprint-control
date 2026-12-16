@@ -15,7 +15,16 @@
  *       icon: mdi:thermometer
  *       cards: [ ...cartes HA, grid_options.columns respecté (12 = pleine largeur)... ]
  */
-const OCC_VERSION = "1.2.0";
+const OCC_VERSION = "1.2.1";
+
+// Vrai dans l'appli compagnon Home Assistant (Android : externalApp, iOS : getExternalAuth)
+function inCompanionApp() {
+  try {
+    return !!(window.externalApp || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.getExternalAuth));
+  } catch (_e) {
+    return false;
+  }
+}
 const OCC_API = "/api/octoprint_control";
 
 const esc = (s) =>
@@ -636,13 +645,26 @@ class OctoPrintControlCard extends HTMLElement {
       if (f) this._upload(f);
     });
     this.$("u-ext").addEventListener("click", (e) => {
-      if (!this.$("u-ext").getAttribute("href") || this.$("u-ext").getAttribute("href") === "#") {
+      const href = this.$("u-ext").getAttribute("href");
+      const stale = !this._linkAt || Date.now() - this._linkAt > 25 * 60 * 1000;
+      if (!href || href === "#" || stale) {
         e.preventDefault();
+        this._toast("Lien d'envoi en préparation, appuyez à nouveau dans un instant");
         this._refreshUploadLink(true);
         return;
       }
       setTimeout(() => this._refreshUploadLink(true), 1500);
     });
+    // Dans l'appli Home Assistant (Android / iOS), le sélecteur de fichiers fait souvent
+    // recharger la page et le fichier est perdu : on passe directement par le navigateur.
+    if (inCompanionApp()) {
+      this.$("u-pick").hidden = true;
+      const ext = this.$("u-ext");
+      ext.classList.add("pri");
+      ext.innerHTML = '<ha-icon icon="mdi:folder-open"></ha-icon>Choisir et envoyer un fichier';
+      this.$("u-ext-hint").textContent =
+        "Dans l'appli, l'envoi s'ouvre dans le navigateur du téléphone (Chrome / Safari) : l'appli ne peut plus revenir à l'accueil et perdre le fichier.";
+    }
     this.$("u-print").addEventListener("change", (e) => {
       if (e.target.checked) this.$("u-select").checked = true;
     });
