@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TillBart/ha-octoprint-control/releases"><img alt="Version" src="https://img.shields.io/github/v/tag/TillBart/ha-octoprint-control?label=version&style=flat-square"></a>
+  <a href="CHANGELOG.md"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FTillBart%2Fha-octoprint-control%2Fmain%2Fcustom_components%2Foctoprint_control%2Fmanifest.json&query=%24.version&label=version&style=flat-square&color=4fd1ff"></a>
   <a href="https://github.com/TillBart/ha-octoprint-control/actions/workflows/validate.yml"><img alt="Validation" src="https://img.shields.io/github/actions/workflow/status/TillBart/ha-octoprint-control/validate.yml?branch=main&label=validation&style=flat-square"></a>
   <img alt="Home Assistant 2024.7+" src="https://img.shields.io/badge/Home%20Assistant-2024.7%2B-41BDF5?style=flat-square&logo=homeassistant&logoColor=white">
   <img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-green?style=flat-square">
