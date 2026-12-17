@@ -75,6 +75,24 @@
           "description": "One command per line."
         }
       }
+    },
+    "create_live_link": {
+      "name": "Create live camera link",
+      "description": "Create a temporary public link to the printer camera and print progress. Returns the link.",
+      "fields": {
+        "camera": {
+          "name": "Camera",
+          "description": "Camera to share."
+        },
+        "hours": {
+          "name": "Duration",
+          "description": "How long the link stays valid (hours)."
+        }
+      }
+    },
+    "revoke_live_links": {
+      "name": "Revoke live links",
+      "description": "Immediately invalidate every shared live link."
     }
   }
 }

@@ -15,7 +15,7 @@
  *       icon: mdi:thermometer
  *       cards: [ ...cartes HA, grid_options.columns respecté (12 = pleine largeur)... ]
  */
-const OCC_VERSION = "1.2.1";
+const OCC_VERSION = "1.3.0";
 
 // Vrai dans l'appli compagnon Home Assistant (Android : externalApp, iOS : getExternalAuth)
 function inCompanionApp() {

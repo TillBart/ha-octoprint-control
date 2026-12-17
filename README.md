@@ -47,6 +47,18 @@ data:
   start: true
 ```
 
+## Partager le live de la caméra (gratuit)
+
+`octoprint_control.create_live_link` crée un lien public temporaire (4 h par défaut, 48 h maximum) vers une page « en direct » : image de la caméra, avancement, temps restant, températures. Le lien passe par l'adresse externe de Home Assistant (Nabu Casa en priorité) : rien à installer sur le Raspberry Pi, aucun service payant en plus. La personne qui reçoit le lien n'a accès qu'à cette page, ni à Home Assistant ni aux commandes d'OctoPrint. `octoprint_control.revoke_live_links` coupe tous les liens immédiatement.
+
+```yaml
+action: octoprint_control.create_live_link
+data:
+  camera: camera.octoprint_camera
+  hours: 4
+response_variable: lien   # lien.url, lien.expires
+```
+
 ## Développement
 
 ```bash

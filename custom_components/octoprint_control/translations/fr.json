@@ -75,6 +75,24 @@
           "description": "Une commande par ligne."
         }
       }
+    },
+    "create_live_link": {
+      "name": "Créer un lien live caméra",
+      "description": "Crée un lien public temporaire vers la caméra de l'imprimante et l'avancement de l'impression. Renvoie le lien.",
+      "fields": {
+        "camera": {
+          "name": "Caméra",
+          "description": "Caméra à partager."
+        },
+        "hours": {
+          "name": "Durée",
+          "description": "Durée de validité du lien (heures)."
+        }
+      }
+    },
+    "revoke_live_links": {
+      "name": "Couper les liens live",
+      "description": "Rend immédiatement invalides tous les liens live partagés."
     }
   }
 }

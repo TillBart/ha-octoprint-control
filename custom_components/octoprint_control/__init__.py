@@ -3,6 +3,7 @@
 - Routes HTTP authentifiées pour la carte (fichiers, envoi, lancement, couches…)
 - Carte Lovelace « custom:octoprint-control-card » chargée automatiquement
 - Services pour les automatisations : print_file, upload_file, send_gcode
+- Lien public temporaire vers le live caméra : create_live_link, revoke_live_links
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import voluptuous as vol
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -32,6 +33,7 @@ from .const import (
     SERVICE_UPLOAD_FILE,
     VERSION,
 )
+from .live import LIVE_VIEWS, LiveLinks, live_links
 from .views import register_views, run_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,6 +52,14 @@ UPLOAD_SCHEMA = vol.Schema(
     }
 )
 GCODE_SCHEMA = vol.Schema({vol.Required("commands"): vol.All(cv.ensure_list, [cv.string])})
+LIVE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("camera", default="camera.octoprint_camera"): cv.entity_id,
+        vol.Optional("hours", default=4): vol.All(vol.Coerce(float), vol.Range(min=0.25, max=48)),
+    }
+)
+SERVICE_CREATE_LIVE_LINK = "create_live_link"
+SERVICE_REVOKE_LIVE_LINKS = "revoke_live_links"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -63,6 +73,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Le paramètre change à chaque mise à jour : le navigateur recharge la carte
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}-{int(mtime)}")
     register_views(hass)
+    links = LiveLinks(hass)
+    await links.async_load()
+    hass.data[DOMAIN]["live_links"] = links
+    for view in LIVE_VIEWS:
+        hass.http.register_view(view(hass))
     return True
 
 
@@ -101,6 +116,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except OctoPrintError as err:
             raise HomeAssistantError(str(err)) from err
 
+    async def _create_live_link(call: ServiceCall) -> ServiceResponse:
+        return await live_links(hass).async_create(call.data["camera"], call.data["hours"])
+
+    async def _revoke_live_links(call: ServiceCall) -> None:
+        await live_links(hass).async_revoke_all()
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CREATE_LIVE_LINK,
+        _create_live_link,
+        schema=LIVE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(DOMAIN, SERVICE_REVOKE_LIVE_LINKS, _revoke_live_links)
     hass.services.async_register(DOMAIN, SERVICE_PRINT_FILE, _print_file, schema=PRINT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_UPLOAD_FILE, _upload_file, schema=UPLOAD_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SEND_GCODE, _send_gcode, schema=GCODE_SCHEMA)
@@ -108,7 +137,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    for service in (SERVICE_PRINT_FILE, SERVICE_UPLOAD_FILE, SERVICE_SEND_GCODE):
+    for service in (
+        SERVICE_PRINT_FILE,
+        SERVICE_UPLOAD_FILE,
+        SERVICE_SEND_GCODE,
+        SERVICE_CREATE_LIVE_LINK,
+        SERVICE_REVOKE_LIVE_LINKS,
+    ):
         hass.services.async_remove(DOMAIN, service)
     hass.data.get(DOMAIN, {}).pop("profile", None)
     return True
