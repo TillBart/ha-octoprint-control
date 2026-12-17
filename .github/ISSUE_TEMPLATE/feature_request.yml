@@ -1,0 +1,16 @@
+name: Proposer une idée
+description: Une fonction qui te manque ou une amélioration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idee
+    attributes:
+      label: Ton idée
+      description: Ce que tu aimerais pouvoir faire, et dans quelle situation.
+    validations:
+      required: true
+  - type: textarea
+    id: contexte
+    attributes:
+      label: Contexte
+      description: Imprimante, plugins OctoPrint, captures d'écran… tout ce qui aide à comprendre.

@@ -1,0 +1,55 @@
+name: Signaler un problème
+description: Quelque chose ne marche pas comme prévu
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler un problème. Avant d'envoyer, retire de tes captures et de tes journaux toute clé API, adresse ou lien de partage.
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que tu as fait, ce que tu attendais et ce qui s'est passé à la place.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version d'OctoPrint Control
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Version de Home Assistant
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: acces
+    attributes:
+      label: Accès à Home Assistant
+      options:
+        - En local
+        - Via Nabu Casa
+        - Via une autre adresse externe
+    validations:
+      required: true
+  - type: dropdown
+    id: appareil
+    attributes:
+      label: Appareil
+      multiple: true
+      options:
+        - Appli Home Assistant Android
+        - Appli Home Assistant iPhone / iPad
+        - Navigateur sur ordinateur
+        - Navigateur sur téléphone
+  - type: textarea
+    id: journaux
+    attributes:
+      label: Journaux
+      description: "Paramètres → Système → Journaux, en filtrant sur « octoprint_control »."
+      render: text

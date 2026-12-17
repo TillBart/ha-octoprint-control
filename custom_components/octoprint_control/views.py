@@ -467,6 +467,16 @@ def _check_token(hass: HomeAssistant, token: str | None) -> None:
         raise OctoPrintError(403, "Lien d'envoi expiré ou invalide : rouvrez-le depuis Home Assistant")
 
 
+_BACK_RE = re.compile(r"^/[A-Za-z0-9_\-/]{0,120}$")
+
+
+def _safe_back(path: Any) -> str:
+    """Page du tableau de bord où revenir après l'envoi (chemin interne uniquement)."""
+    if isinstance(path, str) and _BACK_RE.match(path) and "//" not in path:
+        return path
+    return ""
+
+
 class UploadLinkView(_Base):
     url = f"{API_BASE}/upload_link"
     name = "api:octoprint_control:upload_link"
@@ -479,7 +489,14 @@ class UploadLinkView(_Base):
             if len(store) > 20:
                 store.pop(next(iter(store)))
             store[token] = time.monotonic() + _TOKEN_TTL
-            return self.json({"url": f"{UPLOAD_PAGE_URL}?t={token}", "expires_in": _TOKEN_TTL})
+            back = ""
+            try:
+                body = await request.json()
+                back = _safe_back((body or {}).get("back"))
+            except ValueError:
+                pass
+            query = f"r={back}&t={token}" if back else f"t={token}"
+            return self.json({"url": f"{UPLOAD_PAGE_URL}?{query}", "expires_in": _TOKEN_TTL})
         except Exception as err:  # noqa: BLE001
             return self.error(err)
 
@@ -495,7 +512,12 @@ class UploadPageView(_Base):
             _check_token(self.hass, token)
         except OctoPrintError as err:
             return web.Response(text=_PAGE_EXPIRED.format(msg=str(err)), content_type="text/html", status=403)
-        page = _UPLOAD_PAGE.replace("__TOKEN__", token).replace("__POST__", UPLOAD_PUBLIC_URL)
+        back = _safe_back(request.query.get("r")) or "/"
+        page = (
+            _UPLOAD_PAGE.replace("__TOKEN__", token)
+            .replace("__POST__", UPLOAD_PUBLIC_URL)
+            .replace("__BACK__", back)
+        )
         return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -520,7 +542,7 @@ _UPLOAD_PAGE = r"""<!doctype html><html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Envoyer un G-code à l'imprimante 3D</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111318;color:#e8e8ea;font-family:system-ui,-apple-system,Roboto,sans-serif;padding:18px}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#111318;color:#e8e8ea;font-family:system-ui,-apple-system,Roboto,sans-serif;padding:18px}
 .card{max-width:520px;margin:0 auto;background:rgba(36,38,46,.85);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:18px}
 h1{font-size:19px;margin:0 0 4px}p{color:rgba(255,255,255,.6);font-size:14px;margin:0 0 16px}
 .pick{display:block;width:100%;padding:18px;border:2px dashed rgba(79,209,255,.6);border-radius:14px;text-align:center;font-size:16px;font-weight:600;color:#fff;background:rgba(79,209,255,.08)}
@@ -529,8 +551,10 @@ label.c{display:flex;align-items:center;gap:10px;font-size:15px;margin:12px 0}la
 button{width:100%;padding:15px;border-radius:14px;border:1px solid rgba(33,193,124,.7);background:rgba(33,193,124,.25);color:#fff;font-size:16px;font-weight:700;margin-top:8px}
 button:disabled{opacity:.35}.bar{height:22px;border-radius:11px;background:rgba(255,255,255,.08);overflow:hidden;position:relative;margin-top:14px}
 .bar div{height:100%;width:0;background:#4fd1ff;transition:width .3s}.bar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.back{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;max-width:520px;margin:0 auto 12px;padding:13px;border-radius:14px;border:1px solid rgba(79,209,255,.6);background:rgba(79,209,255,.12);color:#fff;font-size:15px;font-weight:700;text-decoration:none}
+.back.big{background:rgba(79,209,255,.3);margin-top:14px}
 .msg{margin-top:14px;font-size:15px;padding:10px 12px;border-radius:12px}.ok{background:rgba(33,193,124,.18);color:#7fe0b0}.err{background:rgba(255,90,90,.15);color:#ff9a9a}
-</style></head><body><div class="card">
+</style></head><body><a class="back" id="back" href="__BACK__">&#8592; Retour à Home Assistant</a><div class="card">
 <h1>Envoyer un G-code</h1><p>Le fichier est transmis à OctoPrint via Home Assistant. Lien valable 30 minutes.</p>
 <label class="pick" for="f">Choisir un fichier .gcode</label><input type="file" id="f">
 <div class="name" id="n"></div>
@@ -538,8 +562,13 @@ button:disabled{opacity:.35}.bar{height:22px;border-radius:11px;background:rgba(
 <label class="c"><input type="checkbox" id="pr">Lancer l'impression après l'envoi</label>
 <button id="go" disabled>Envoyer</button>
 <div class="bar" id="bar" hidden><div id="fill"></div><span id="txt">0 %</span></div>
-<div class="msg" id="msg" hidden></div></div>
+<div class="msg" id="msg" hidden></div>
+<a class="back big" id="back2" href="__BACK__" hidden>&#8592; Retour à Home Assistant</a></div>
 <script>
+// Sur téléphone, le bouton rouvre l'appli Home Assistant à la page de l'imprimante
+(()=>{const p='__BACK__',m=/Android|iPhone|iPad/i.test(navigator.userAgent);
+ for(const id of ['back','back2']){const a=document.getElementById(id);if(m)a.href='homeassistant://navigate'+p;
+  a.addEventListener('click',()=>{if(m)setTimeout(()=>{try{window.close()}catch(e){}},1500)});}})();
 const f=document.getElementById('f'),go=document.getElementById('go'),n=document.getElementById('n'),pr=document.getElementById('pr'),sel=document.getElementById('sel');
 const bar=document.getElementById('bar'),fill=document.getElementById('fill'),txt=document.getElementById('txt'),msg=document.getElementById('msg');
 const ok=/\.(gcode|gco|g|gc|bgcode)$/i;
@@ -555,7 +584,7 @@ go.onclick=()=>{const x=f.files[0];if(!x)return;
  const r=new XMLHttpRequest();r.open('POST','__POST__?t=__TOKEN__');
  r.upload.onprogress=e=>{if(!e.lengthComputable)return;const p=e.loaded/e.total*100;fill.style.width=p+'%';txt.textContent=p>=99.9?'Transfert vers OctoPrint…':p.toFixed(0)+' %'};
  r.onload=()=>{let d={};try{d=JSON.parse(r.responseText)}catch(e){}
-  if(r.status<300){fill.style.width='100%';txt.textContent='Terminé';show('« '+x.name+' » envoyé'+(pr.checked?', impression lancée.':'.'),true);f.value='';n.textContent=''}
+  if(r.status<300){fill.style.width='100%';txt.textContent='Terminé';show('« '+x.name+' » envoyé'+(pr.checked?', impression lancée.':'.'),true);f.value='';n.textContent='';document.getElementById('back2').hidden=false}
   else{show(d.error||('Erreur HTTP '+r.status),false);go.disabled=false}};
  r.onerror=()=>{show('Erreur réseau pendant l\'envoi',false);go.disabled=false};
  r.send(fd);};

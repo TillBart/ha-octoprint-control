@@ -15,16 +15,9 @@
  *       icon: mdi:thermometer
  *       cards: [ ...cartes HA, grid_options.columns respecté (12 = pleine largeur)... ]
  */
-const OCC_VERSION = "1.3.0";
+const OCC_VERSION = "1.4.0";
 
-// Vrai dans l'appli compagnon Home Assistant (Android : externalApp, iOS : getExternalAuth)
-function inCompanionApp() {
-  try {
-    return !!(window.externalApp || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.getExternalAuth));
-  } catch (_e) {
-    return false;
-  }
-}
+
 const OCC_API = "/api/octoprint_control";
 
 const esc = (s) =>
@@ -90,7 +83,9 @@ button.btn, a.btn { border:1px solid var(--occ-bd); background:rgba(255,255,255,
 button.btn ha-icon { --mdc-icon-size:18px; }
 button.btn:hover:not(:disabled) { background:rgba(255,255,255,0.12); }
 button.btn:disabled { opacity:.35; cursor:not-allowed; }
-button.btn.pri { background:rgba(79,209,255,0.18); border-color:rgba(79,209,255,0.6); }
+button.btn.pri, a.btn.pri { background:rgba(79,209,255,0.18); border-color:rgba(79,209,255,0.6); }
+/* options du glisser-déposer : inutiles sur téléphone (l'envoi se fait dans le navigateur) */
+@media (pointer:coarse) { #u-opts { display:none; } }
 button.btn.ok { background:rgba(33,193,124,0.18); border-color:rgba(33,193,124,0.6); }
 button.btn.warn { background:rgba(255,184,77,0.16); border-color:rgba(255,184,77,0.6); }
 button.btn.dang { background:rgba(255,90,90,0.14); border-color:rgba(255,90,90,0.55); }
@@ -449,18 +444,13 @@ class OctoPrintControlCard extends HTMLElement {
   <div class="pane" id="pane-files">
     <div class="drop" id="drop">
       <div class="row" style="justify-content:center">
-        <ha-icon icon="mdi:upload"></ha-icon>
-        <span>Glissez un G-code ici ou</span>
-        <button class="btn pri" id="u-pick"><ha-icon icon="mdi:folder-open"></ha-icon>Choisir un fichier</button>
+        <a class="btn pri" id="u-ext" target="_blank" rel="noopener" href="#" style="text-decoration:none"><ha-icon icon="mdi:folder-open"></ha-icon>Choisir et envoyer un fichier</a>
       </div>
-      <div class="row" style="justify-content:center;margin-top:8px">
-        <a class="btn" id="u-ext" target="_blank" rel="noopener" href="#" style="text-decoration:none"><ha-icon icon="mdi:open-in-new"></ha-icon>Envoyer via le navigateur du téléphone</a>
-      </div>
-      <div class="small muted" id="u-ext-hint" style="margin-top:4px">Si l'appli Home Assistant revient à l'accueil quand vous choisissez un fichier, utilisez ce bouton : l'envoi se fait dans Chrome / Safari.</div>
+      <div class="small muted" id="u-ext-hint" style="margin-top:6px;text-align:center">L'envoi s'ouvre dans le navigateur (Chrome / Safari). Un bouton « Retour à Home Assistant » vous ramène ici. Sur ordinateur, vous pouvez aussi glisser un G-code dans ce cadre (options ci-dessous).</div>
       <div hidden>
         <input type="file" id="u-input" hidden>
       </div>
-      <div>
+      <div id="u-opts">
         <label class="chk"><input type="checkbox" id="u-select">Sélectionner après l'envoi</label>
         <label class="chk"><input type="checkbox" id="u-print">Lancer l'impression après l'envoi</label>
       </div>
@@ -622,7 +612,6 @@ class OctoPrintControlCard extends HTMLElement {
 
     // Fichiers
     const input = this.$("u-input");
-    this.$("u-pick").addEventListener("click", () => input.click());
     input.addEventListener("change", () => {
       if (input.files && input.files[0]) this._upload(input.files[0]);
       input.value = "";
@@ -655,16 +644,6 @@ class OctoPrintControlCard extends HTMLElement {
       }
       setTimeout(() => this._refreshUploadLink(true), 1500);
     });
-    // Dans l'appli Home Assistant (Android / iOS), le sélecteur de fichiers fait souvent
-    // recharger la page et le fichier est perdu : on passe directement par le navigateur.
-    if (inCompanionApp()) {
-      this.$("u-pick").hidden = true;
-      const ext = this.$("u-ext");
-      ext.classList.add("pri");
-      ext.innerHTML = '<ha-icon icon="mdi:folder-open"></ha-icon>Choisir et envoyer un fichier';
-      this.$("u-ext-hint").textContent =
-        "Dans l'appli, l'envoi s'ouvre dans le navigateur du téléphone (Chrome / Safari) : l'appli ne peut plus revenir à l'accueil et perdre le fichier.";
-    }
     this.$("u-print").addEventListener("change", (e) => {
       if (e.target.checked) this.$("u-select").checked = true;
     });
@@ -815,7 +794,7 @@ class OctoPrintControlCard extends HTMLElement {
     if (!a || !this._hass) return;
     if (!force && this._linkAt && Date.now() - this._linkAt < 10 * 60 * 1000) return;
     try {
-      const d = await this._api("POST", "/upload_link", {});
+      const d = await this._api("POST", "/upload_link", { back: window.location.pathname });
       a.href = d.url;
       this._linkAt = Date.now();
       a.removeAttribute("aria-disabled");
@@ -961,6 +940,7 @@ class OctoPrintControlCard extends HTMLElement {
       const q = `?path=${encodeURIComponent(p.path)}${p.date ? `&date=${encodeURIComponent(p.date)}` : ""}`;
       const idx = await this._api("GET", `/layers${q}`);
       this._indexes.set(key, idx);
+      if (this._status) this._updateStatus();
       if (this._indexes.size > 6) this._indexes.delete(this._indexes.keys().next().value);
       this._viewMsg = idx.total ? "" : "Aperçu indisponible : aucune couche détectée (fichier binaire ?)";
       return idx;
@@ -1163,10 +1143,12 @@ class OctoPrintControlCard extends HTMLElement {
 
   // ------------------------------------------------------------------ fichiers
   async _loadFiles(manual = false) {
+    if (!this._hass) return; // la liste sera chargée dès que Home Assistant est connecté
     try {
       const data = await this._api("GET", "/files");
       this._files = data.files || [];
       this._free = data.free;
+      this._filesError = null;
       if (manual) this._toast("Liste actualisée");
     } catch (e) {
       this._files = this._files || [];

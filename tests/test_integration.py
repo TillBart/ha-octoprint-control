@@ -149,7 +149,7 @@ async def octo(aiohttp_server):
 async def _setup(hass: HomeAssistant, octo: FakeOctoPrint) -> MockConfigEntry:
     source = MockConfigEntry(
         domain="octoprint",
-        title="192.168.0.116",
+        title="octopi.local",
         data={"host": "127.0.0.1", "port": octo.port, "ssl": False, "path": "/", "api_key": API_KEY, "verify_ssl": True},
     )
     source.add_to_hass(hass)
@@ -173,7 +173,7 @@ def no_frontend(hass):
 
 
 async def test_config_flow_reuses_octoprint(hass, octo, no_frontend):
-    source = MockConfigEntry(domain="octoprint", title="192.168.0.116",
+    source = MockConfigEntry(domain="octoprint", title="octopi.local",
                              data={"host": "127.0.0.1", "port": octo.port, "ssl": False, "path": "/", "api_key": API_KEY, "verify_ssl": True})
     source.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
@@ -385,3 +385,24 @@ async def test_upload_via_browser_link(hass, hass_client, hass_client_no_auth, h
     hass.data["octoprint_control"]["upload_tokens"][tok] = 0
     resp = await anon.get(link)
     assert resp.status == 403
+
+
+async def test_upload_page_back_button(hass, hass_client, hass_client_no_auth, octo):
+    await _setup(hass, octo)
+    client = await hass_client()
+    anon = await hass_client_no_auth()
+    resp = await client.post("/api/octoprint_control/upload_link", json={"back": "/pour-claude/imprimante-3d"})
+    link = (await resp.json())["url"]
+    assert link.startswith("/octoprint_control/envoi?r=/pour-claude/imprimante-3d&t=")
+    page = await (await anon.get(link)).text()
+    assert "Retour à Home Assistant" in page and 'href="/pour-claude/imprimante-3d"' in page
+    assert "homeassistant://navigate" in page and "__BACK__" not in page
+
+    # une adresse extérieure n'est jamais reprise dans la page
+    for bad in ("https://pirate.example", "//pirate.example", "/x\"><script>", 42):
+        resp = await client.post("/api/octoprint_control/upload_link", json={"back": bad})
+        link = (await resp.json())["url"]
+        assert "r=" not in link
+    tok = link.split("t=")[1]
+    page = await (await anon.get(f"/octoprint_control/envoi?r=//pirate.example&t={tok}")).text()
+    assert "pirate" not in page and 'href="/"' in page
